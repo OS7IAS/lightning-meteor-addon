@@ -455,7 +455,7 @@ public class SeedCracker extends Module {
             if (mask <= 0) continue;
 
             if (s.type().linear) {
-                long seed = s.regX() * REGION_X_MULT + s.regZ() * REGION_Z_MULT + low19 + s.salt();
+                long seed = s.regX() * REGION_X_MULT + s.regZ() * REGION_Z_MULT + low19 + s.type().salt;
                 seed = (seed ^ LCG_MULT) & ((1L << 19) - 1);
 
                 seed = (seed * LCG_MULT + LCG_ADD) & ((1L << 19) - 1);
@@ -471,7 +471,7 @@ public class SeedCracker extends Module {
     }
 
     private static boolean matchesStructureExact(long structureSeed48, StructurePiece s) {
-        long seed = s.regX() * REGION_X_MULT + s.regZ() * REGION_Z_MULT + structureSeed48 + s.salt();
+        long seed = s.regX() * REGION_X_MULT + s.regZ() * REGION_Z_MULT + structureSeed48 + s.type().salt;
         seed = (seed ^ LCG_MULT) & LCG_MASK;
 
         if (s.type().linear) {
