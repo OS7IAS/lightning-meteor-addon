@@ -39,10 +39,10 @@ public class SeedCracker extends Module {
     private final Setting<Integer> minBitsToCrack = sgGeneral.add(new IntSetting.Builder()
         .name("min-bits-to-crack")
         .description("Minimum collected information bits before launching the 48-bit seed lifter (32+ recommended).")
-        .defaultValue(34)
-        .min(24)
+        .defaultValue(32)
+        .min(20)
         .max(60)
-        .sliderRange(28, 48)
+        .sliderRange(24, 48)
         .build()
     );
 
@@ -86,31 +86,39 @@ public class SeedCracker extends Module {
     private static final long REGION_X_MULT = 341873128712L;
     private static final long REGION_Z_MULT = 132897987541L;
 
+    /**
+     * Exact Vanilla + SeedCrackerX Structure Placement Definitions:
+     * chunkRadiusTolerance = 0 for single-chunk exact finders (Desert Pyramid, Temple, Hut, Igloo, Shipwreck),
+     * and >= 1 for Jigsaw multi-chunk structures (Trial Chambers, Villages, Ancient Cities) where start chunk can be +/- N chunks.
+     */
     public enum StructureType {
-        DESERT_PYRAMID("Desert Pyramid", 14357617L, 32, 8, true, 9.17),
-        JUNGLE_TEMPLE("Jungle Temple", 14357619L, 32, 8, true, 9.17),
-        SWAMP_HUT("Swamp Hut", 14357620L, 32, 8, true, 9.17),
-        IGLOO("Igloo", 14357618L, 32, 8, true, 9.17),
-        PILLAGER_OUTPOST("Pillager Outpost", 165745296L, 32, 8, true, 9.17),
-        VILLAGE("Village", 10387312L, 34, 8, true, 9.40),
-        RUINED_PORTAL("Ruined Portal", 34222645L, 40, 15, true, 9.29),
-        SHIPWRECK("Shipwreck", 165745295L, 24, 4, true, 8.64),
-        ANCIENT_CITY("Ancient City", 20083232L, 24, 8, false, 8.00),
-        OCEAN_MONUMENT("Ocean Monument", 10387313L, 32, 5, false, 9.50);
+        DESERT_PYRAMID("Desert Pyramid", 14357617L, 32, 8, true, 0, 9.17),
+        JUNGLE_TEMPLE("Jungle Temple", 14357619L, 32, 8, true, 0, 9.17),
+        SWAMP_HUT("Swamp Hut", 14357620L, 32, 8, true, 0, 9.17),
+        IGLOO("Igloo", 14357618L, 32, 8, true, 0, 9.17),
+        SHIPWRECK("Shipwreck", 165745295L, 24, 4, true, 0, 8.64),
+        PILLAGER_OUTPOST("Pillager Outpost", 165745296L, 32, 8, true, 1, 6.00),
+        VILLAGE("Village", 10387312L, 34, 8, true, 1, 6.23),
+        RUINED_PORTAL("Ruined Portal", 34222645L, 40, 15, true, 1, 6.12),
+        TRIAL_CHAMBERS("Trial Chambers", 94251327L, 34, 12, true, 2, 5.50),
+        ANCIENT_CITY("Ancient City", 20083232L, 24, 8, false, 2, 4.80),
+        OCEAN_MONUMENT("Ocean Monument", 10387313L, 32, 5, false, 1, 6.33);
 
         public final String label;
         public final long salt;
         public final int spacing;
         public final int separation;
         public final boolean linear;
+        public final int jigsawTolerance;
         public final double entropyBits;
 
-        StructureType(String label, long salt, int spacing, int separation, boolean linear, double entropyBits) {
+        StructureType(String label, long salt, int spacing, int separation, boolean linear, int jigsawTolerance, double entropyBits) {
             this.label = label;
             this.salt = salt;
             this.spacing = spacing;
             this.separation = separation;
             this.linear = linear;
+            this.jigsawTolerance = jigsawTolerance;
             this.entropyBits = entropyBits;
         }
     }
@@ -124,14 +132,17 @@ public class SeedCracker extends Module {
         int offX,
         int offZ,
         int bound,
+        int tolerance,
         BlockPos markerPos
     ) {}
 
+    public record BuriedTreasurePiece(int chunkX, int chunkZ, BlockPos chestPos) {}
     public record DungeonSample(BlockPos spawnerPos, long floorBits, long solidMask) {}
 
     private final Set<Long> scannedChunks = ConcurrentHashMap.newKeySet();
-    private final Set<String> recordedRegions = ConcurrentHashMap.newKeySet();
+    private final Map<String, StructurePiece> recordedRegions = new ConcurrentHashMap<>();
     private final List<StructurePiece> structures = new CopyOnWriteArrayList<>();
+    private final List<BuriedTreasurePiece> buriedTreasures = new CopyOnWriteArrayList<>();
     private final List<DungeonSample> dungeons = new CopyOnWriteArrayList<>();
     private final AtomicBoolean solverRunning = new AtomicBoolean(false);
 
@@ -140,13 +151,14 @@ public class SeedCracker extends Module {
     private int tickTimer = 0;
 
     public SeedCracker() {
-        super(AddonTemplate.CATEGORY, "seed-cracker", "SeedCrackerX-style bit-lifting cracker (19-bit leak - 48-bit structure seed - 64-bit world seed).");
+        super(AddonTemplate.CATEGORY, "seed-cracker", "SeedCrackerX bit-lifting cracker (detects Trial Chambers, Buried Treasure, Temples, Villages, Outposts, etc.).");
     }
 
     private void clearAllState() {
         scannedChunks.clear();
         recordedRegions.clear();
         structures.clear();
+        buriedTreasures.clear();
         dungeons.clear();
         CRACKED_SEED = null;
         collectedBits = 0.0;
@@ -157,7 +169,7 @@ public class SeedCracker extends Module {
     @Override
     public void onActivate() {
         if (CRACKED_SEED == null && structures.isEmpty()) {
-            info("SeedCrackerX bit-lifter ready. Explore chunks to gather %.0f+ bits of structure data.", (double) minBitsToCrack.get());
+            info("SeedCrackerX bit-lifter ready. Explore chunks (Trial Chambers, Temples, Buried Treasures, Portals, Villages) to gather %d+ bits.", minBitsToCrack.get());
         }
     }
 
@@ -181,7 +193,7 @@ public class SeedCracker extends Module {
 
         int currentWholeBits = (int) Math.floor(collectedBits);
         if (currentWholeBits >= minBitsToCrack.get()
-            && currentWholeBits >= lastSolverBitTrigger + 8
+            && currentWholeBits >= lastSolverBitTrigger + 6
             && !solverRunning.get()) {
             lastSolverBitTrigger = currentWholeBits;
             launchBitLiftingPipeline();
@@ -213,11 +225,18 @@ public class SeedCracker extends Module {
         int maxY = Math.min(mc.level.getMaxY(), 160);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
+        // SeedCrackerX BuriedTreasureFinder: Chest always spawns at chunk local (9, y, 9) covered by sand/gravel/sandstone/water
+        checkBuriedTreasureAt9_9(chunk, cx, cz, startX, startZ);
+
         int bellCount = 0;
         int hayOrPathCount = 0;
         int prismarineCount = 0;
         int darkOakFenceCount = 0;
-        int sculkShriekerCount = 0;
+        int sculkCount = 0;
+        int trialBlocksCount = 0;
+        int trialSpawnerOrVaultCount = 0;
+        boolean hasTrialEntranceOak = false;
+        BlockPos trialMarker = null;
 
         for (int x = 0; x < 16; x += 2) {
             for (int z = 0; z < 16; z += 2) {
@@ -225,66 +244,79 @@ public class SeedCracker extends Module {
                     pos.set(startX + x, y, startZ + z);
                     Block b = chunk.getBlockState(pos).getBlock();
                     String name = b.toString().toLowerCase(Locale.ROOT);
-                    if (name.contains("air") || (name.contains("stone") && !name.contains("sandstone") && !name.contains("bricks") && !name.contains("cobble"))) {
-                        continue;
+
+                    if (name.contains("air")) continue;
+
+                    // --- TRIAL CHAMBERS DETECTION (Y = -55 .. 5) ---
+                    if (y <= 10) {
+                        if (name.contains("trial_spawner") || name.contains("vault")) {
+                            trialSpawnerOrVaultCount++;
+                            if (trialMarker == null) trialMarker = pos.immutable();
+                        } else if (name.contains("tuff_bricks") || name.contains("chiseled_tuff") || name.contains("copper_bulb") || name.contains("copper_grate") || name.contains("waxed_copper") || name.contains("waxed_oxidized_copper")) {
+                            trialBlocksCount++;
+                            if (trialMarker == null) trialMarker = pos.immutable();
+                        } else if (name.contains("oak_log") && y < 0) {
+                            // Trial Chamber jigsaw start piece (corridor/entrance) generates an iconic underground oak/cactus tree!
+                            hasTrialEntranceOak = true;
+                        }
                     }
 
+                    // 1. Desert Pyramid (SeedCrackerX DesertWell/DesertPyramidFinder: exact Blue Terracotta center)
                     if (name.contains("blue_terracotta")) {
                         String adj = chunk.getBlockState(pos.east()).getBlock().toString().toLowerCase(Locale.ROOT);
                         if (adj.contains("orange_terracotta") || adj.contains("sandstone")) {
-                            registerStructure(StructureType.DESERT_PYRAMID, cx, cz, pos.immutable());
+                            registerStructure(StructureType.DESERT_PYRAMID, cx, cz, 0, pos.immutable());
                             return;
                         }
                     }
 
-                    if (name.contains("chiseled_stone_bricks")) {
+                    // 2. Jungle Temple
+                    if (name.contains("chiseled_stone_bricks") && y > 55) {
                         String below = chunk.getBlockState(pos.below()).getBlock().toString().toLowerCase(Locale.ROOT);
-                        if (below.contains("mossy_cobblestone") && y > 55) {
-                            registerStructure(StructureType.JUNGLE_TEMPLE, cx, cz, pos.immutable());
+                        if (below.contains("mossy_cobblestone")) {
+                            registerStructure(StructureType.JUNGLE_TEMPLE, cx, cz, 0, pos.immutable());
                             return;
                         }
                     }
 
+                    // 3. Swamp Hut
                     if (name.contains("potted_red_mushroom")) {
                         String below = chunk.getBlockState(pos.below()).getBlock().toString().toLowerCase(Locale.ROOT);
                         if (below.contains("spruce")) {
-                            registerStructure(StructureType.SWAMP_HUT, cx, cz, pos.immutable());
+                            registerStructure(StructureType.SWAMP_HUT, cx, cz, 0, pos.immutable());
                             return;
                         }
                     }
 
+                    // 4. Igloo
                     if (name.contains("snow_block") && y > 55) {
                         String up = chunk.getBlockState(pos.above()).getBlock().toString().toLowerCase(Locale.ROOT);
                         if (up.contains("white_carpet") || up.contains("red_carpet")) {
-                            registerStructure(StructureType.IGLOO, cx, cz, pos.immutable());
+                            registerStructure(StructureType.IGLOO, cx, cz, 0, pos.immutable());
                             return;
                         }
                     }
 
+                    // 5. Ruined Portal
                     if (name.contains("crying_obsidian")) {
-                        registerStructure(StructureType.RUINED_PORTAL, cx, cz, pos.immutable());
+                        registerStructure(StructureType.RUINED_PORTAL, cx, cz, StructureType.RUINED_PORTAL.jigsawTolerance, pos.immutable());
                         return;
                     }
 
-                    if (name.contains("bell")) {
-                        bellCount++;
-                    }
-                    if (name.contains("dirt_path") || name.contains("hay_block")) {
-                        hayOrPathCount++;
-                    }
+                    // 6. Village Bell
+                    if (name.contains("bell")) bellCount++;
+                    if (name.contains("dirt_path") || name.contains("hay_block")) hayOrPathCount++;
 
-                    if (name.contains("dark_oak_fence")) {
-                        darkOakFenceCount++;
-                    }
+                    // 7. Pillager Outpost
+                    if (name.contains("dark_oak_fence")) darkOakFenceCount++;
 
-                    if (name.contains("prismarine_bricks") || name.contains("dark_prismarine")) {
-                        prismarineCount++;
-                    }
+                    // 8. Ocean Monument
+                    if (name.contains("prismarine_bricks") || name.contains("dark_prismarine")) prismarineCount++;
 
-                    if (name.contains("reinforced_deepslate")) {
-                        sculkShriekerCount += 5;
-                    }
+                    // 9. Ancient City
+                    if (name.contains("reinforced_deepslate")) sculkCount += 5;
 
+                    // 10. Monster Room (Dungeon) Floor Pattern (exclude trial_spawner)
                     if (name.contains("spawner") && !name.contains("trial")) {
                         captureDungeonFloor(chunk, pos.immutable());
                     }
@@ -292,35 +324,80 @@ public class SeedCracker extends Module {
             }
         }
 
+        // Register Trial Chamber if detected in this chunk!
+        if (trialSpawnerOrVaultCount > 0 || trialBlocksCount >= 6) {
+            BlockPos marker = trialMarker != null ? trialMarker : new BlockPos(startX + 8, -25, startZ + 8);
+            // If we found the exact Entrance room (underground oak tree surrounded by tuff bricks), tighten tolerance to +/- 1 chunk!
+            int tol = (hasTrialEntranceOak && trialBlocksCount >= 4) ? 1 : StructureType.TRIAL_CHAMBERS.jigsawTolerance;
+            registerStructure(StructureType.TRIAL_CHAMBERS, cx, cz, tol, marker);
+        }
+
         BlockPos centerMarker = new BlockPos(startX + 8, 70, startZ + 8);
         if (bellCount > 0 && hayOrPathCount >= 2) {
-            registerStructure(StructureType.VILLAGE, cx, cz, centerMarker);
-        } else if (sculkShriekerCount >= 5) {
-            registerStructure(StructureType.ANCIENT_CITY, cx, cz, new BlockPos(startX + 8, -45, startZ + 8));
+            registerStructure(StructureType.VILLAGE, cx, cz, StructureType.VILLAGE.jigsawTolerance, centerMarker);
+        } else if (sculkCount >= 5) {
+            registerStructure(StructureType.ANCIENT_CITY, cx, cz, StructureType.ANCIENT_CITY.jigsawTolerance, new BlockPos(startX + 8, -45, startZ + 8));
         } else if (prismarineCount >= 8) {
-            registerStructure(StructureType.OCEAN_MONUMENT, cx, cz, new BlockPos(startX + 8, 50, startZ + 8));
+            registerStructure(StructureType.OCEAN_MONUMENT, cx, cz, StructureType.OCEAN_MONUMENT.jigsawTolerance, new BlockPos(startX + 8, 50, startZ + 8));
         } else if (darkOakFenceCount >= 10 && hayOrPathCount == 0) {
-            registerStructure(StructureType.PILLAGER_OUTPOST, cx, cz, centerMarker);
+            registerStructure(StructureType.PILLAGER_OUTPOST, cx, cz, StructureType.PILLAGER_OUTPOST.jigsawTolerance, centerMarker);
         }
     }
 
-    private void registerStructure(StructureType type, int cx, int cz, BlockPos markerPos) {
+    /**
+     * Ported from SeedCrackerX BuriedTreasureFinder:
+     * Buried treasure chests ALWAYS generate at local chunk X=9, Z=9 under natural beach/ocean blocks!
+     */
+    private void checkBuriedTreasureAt9_9(LevelChunk chunk, int cx, int cz, int startX, int startZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y = 35; y <= 75; y++) {
+            pos.set(startX + 9, y, startZ + 9);
+            String blockName = chunk.getBlockState(pos).getBlock().toString().toLowerCase(Locale.ROOT);
+            if (blockName.contains("chest") && !blockName.contains("ender") && !blockName.contains("trapped")) {
+                String above = chunk.getBlockState(pos.above()).getBlock().toString().toLowerCase(Locale.ROOT);
+                if (above.contains("sand") || above.contains("gravel") || above.contains("stone") || above.contains("water")) {
+                    for (BuriedTreasurePiece bt : buriedTreasures) {
+                        if (bt.chunkX() == cx && bt.chunkZ() == cz) return;
+                    }
+                    BuriedTreasurePiece found = new BuriedTreasurePiece(cx, cz, pos.immutable());
+                    buriedTreasures.add(found);
+                    collectedBits += 6.64;
+                    info("Added Buried Treasure at chunk (%d, %d) -> +6.6 bits [Total: %.1f/%d bits]",
+                        cx, cz, collectedBits, minBitsToCrack.get());
+                    return;
+                }
+            }
+        }
+    }
+
+    private void registerStructure(StructureType type, int cx, int cz, int tolerance, BlockPos markerPos) {
         int regX = Math.floorDiv(cx, type.spacing);
         int regZ = Math.floorDiv(cz, type.spacing);
         int offX = cx - regX * type.spacing;
         int offZ = cz - regZ * type.spacing;
         int bound = type.spacing - type.separation;
 
-        if (offX < 0 || offX >= bound || offZ < 0 || offZ >= bound) {
+        // Allow slight overhang if tolerance > 0 (Jigsaw multi-chunk structures can cross region/separation borders by 1-2 chunks)
+        if (offX < -tolerance || offX >= bound + tolerance || offZ < -tolerance || offZ >= bound + tolerance) {
             return;
         }
 
         String regionKey = type.name() + ":" + regX + ":" + regZ;
-        if (!recordedRegions.add(regionKey)) {
+        StructurePiece existing = recordedRegions.get(regionKey);
+        if (existing != null) {
+            // Upgrade existing observation if we found the tighter Trial Chamber entrance chunk!
+            if (tolerance < existing.tolerance()) {
+                StructurePiece upgraded = new StructurePiece(type, cx, cz, regX, regZ, offX, offZ, bound, tolerance, markerPos);
+                recordedRegions.put(regionKey, upgraded);
+                structures.remove(existing);
+                structures.add(upgraded);
+                info("Refined %s origin chunk to (%d, %d) (+/-%d chunk tolerance)", type.label, cx, cz, tolerance);
+            }
             return;
         }
 
-        StructurePiece piece = new StructurePiece(type, cx, cz, regX, regZ, offX, offZ, bound, markerPos);
+        StructurePiece piece = new StructurePiece(type, cx, cz, regX, regZ, offX, offZ, bound, tolerance, markerPos);
+        recordedRegions.put(regionKey, piece);
         structures.add(piece);
         collectedBits += type.entropyBits;
 
@@ -356,34 +433,44 @@ public class SeedCracker extends Module {
 
     private void launchBitLiftingPipeline() {
         List<StructurePiece> snapshot = new ArrayList<>(structures);
-        if (snapshot.size() < 4) return;
+        List<BuriedTreasurePiece> btSnapshot = new ArrayList<>(buriedTreasures);
+        if (snapshot.size() + btSnapshot.size() < 4) return;
+
+        // Sort exact structures (tolerance == 0) first for ultra-fast early rejection during 48-bit lifting
+        snapshot.sort(Comparator.comparingInt(StructurePiece::tolerance));
 
         solverRunning.set(true);
-        info("Starting SeedCrackerX bit-lifter with %d structures (%.1f bits)...", snapshot.size(), collectedBits);
+        info("Starting SeedCrackerX bit-lifter with %d structures + %d treasures (%.1f bits)...",
+            snapshot.size(), btSnapshot.size(), collectedBits);
 
         CompletableFuture.runAsync(() -> {
             long startTime = System.currentTimeMillis();
             try {
-                List<StructurePiece> bitLeakers = snapshot.stream()
-                    .filter(s -> (s.bound() & 1) == 0)
+                // Only exact 0-tolerance even-bound structures can strictly sieve lower 19 bits without false negatives!
+                List<StructurePiece> exactBitLeakers = snapshot.stream()
+                    .filter(s -> s.tolerance() == 0 && (s.bound() & 1) == 0 && s.type().linear)
                     .toList();
 
                 List<Integer> validLower19 = new ArrayList<>();
                 for (int low19 = 0; low19 < (1 << 19); low19++) {
-                    if (checkLower19Bits(low19, bitLeakers)) {
+                    if (checkLower19Bits(low19, exactBitLeakers)) {
                         validLower19.add(low19);
                     }
                 }
 
-                info("Stage 1 [19-Bit Leak]: Reduced 524,288 lower states -> %d valid 19-bit bases.", validLower19.size());
+                info("Stage 1 [19-Bit Leak]: %d exact leakers reduced 524,288 states -> %d valid 19-bit bases.",
+                    exactBitLeakers.size(), validLower19.size());
 
                 if (validLower19.isEmpty()) {
-                    warning("0 valid 19-bit states found. Keep exploring or toggle Reset.");
+                    warning("0 valid 19-bit states found. Toggle Reset if you visited modified structures.");
                     return;
                 }
 
-                StructurePiece first = snapshot.get(0);
-                StructurePiece second = snapshot.get(1);
+                if (validLower19.size() > 65536) {
+                    warning("Need at least 1-2 exact structures (Desert Pyramid, Jungle Temple, Igloo, Swamp Hut, or Shipwreck) so 19-bit sieve narrows search space fast!");
+                    return;
+                }
+
                 List<Long> foundStructureSeeds = Collections.synchronizedList(new ArrayList<>());
                 AtomicInteger progress = new AtomicInteger(0);
 
@@ -397,12 +484,17 @@ public class SeedCracker extends Module {
                         for (int i = 0; i < validLower19.size(); i++) {
                             long candidate48 = upperMask | validLower19.get(i);
 
-                            if (!matchesStructureExact(candidate48, first)) continue;
-                            if (!matchesStructureExact(candidate48, second)) continue;
-
                             boolean allValid = true;
-                            for (int k = 2; k < snapshot.size(); k++) {
-                                if (!matchesStructureExact(candidate48, snapshot.get(k))) {
+                            for (int k = 0; k < snapshot.size(); k++) {
+                                if (!matchesStructureWithTolerance(candidate48, snapshot.get(k))) {
+                                    allValid = false;
+                                    break;
+                                }
+                            }
+                            if (!allValid) continue;
+
+                            for (int b = 0; b < btSnapshot.size(); b++) {
+                                if (!matchesBuriedTreasure(candidate48, btSnapshot.get(b))) {
                                     allValid = false;
                                     break;
                                 }
@@ -422,7 +514,7 @@ public class SeedCracker extends Module {
 
                 long elapsedMs = System.currentTimeMillis() - startTime;
                 if (foundStructureSeeds.isEmpty()) {
-                    warning("No 48-bit seed matched all structures (%d ms). Collect 1-2 more structures.", elapsedMs);
+                    warning("No 48-bit seed matched yet (%d ms). Find 1-2 more structures and it will re-run automatically.", elapsedMs);
                     return;
                 }
 
@@ -447,140 +539,29 @@ public class SeedCracker extends Module {
         });
     }
 
-    private static boolean checkLower19Bits(int low19, List<StructurePiece> leakers) {
-        for (int i = 0; i < leakers.size(); i++) {
-            StructurePiece s = leakers.get(i);
+    private static boolean checkLower19Bits(int low19, List<StructurePiece> exactLeakers) {
+        for (int i = 0; i < exactLeakers.size(); i++) {
+            StructurePiece s = exactLeakers.get(i);
             int gcdPow2 = Integer.lowestOneBit(s.bound());
             int mask = Math.min(gcdPow2, 4) - 1;
             if (mask <= 0) continue;
 
-            if (s.type().linear) {
-                long seed = s.regX() * REGION_X_MULT + s.regZ() * REGION_Z_MULT + low19 + s.type().salt;
-                seed = (seed ^ LCG_MULT) & ((1L << 19) - 1);
+            long seed = s.regX() * REGION_X_MULT + s.regZ() * REGION_Z_MULT + low19 + s.type().salt;
+            seed = (seed ^ LCG_MULT) & ((1L << 19) - 1);
 
-                seed = (seed * LCG_MULT + LCG_ADD) & ((1L << 19) - 1);
-                int lowOffX = (int) (seed >>> 17) & mask;
-                if (lowOffX != (s.offX() & mask)) return false;
+            seed = (seed * LCG_MULT + LCG_ADD) & ((1L << 19) - 1);
+            int lowOffX = (int) (seed >>> 17) & mask;
+            if (lowOffX != (s.offX() & mask)) return false;
 
-                seed = (seed * LCG_MULT + LCG_ADD) & ((1L << 19) - 1);
-                int lowOffZ = (int) (seed >>> 17) & mask;
-                if (lowOffZ != (s.offZ() & mask)) return false;
-            }
+            seed = (seed * LCG_MULT + LCG_ADD) & ((1L << 19) - 1);
+            int lowOffZ = (int) (seed >>> 17) & mask;
+            if (lowOffZ != (s.offZ() & mask)) return false;
         }
         return true;
     }
 
-    private static boolean matchesStructureExact(long structureSeed48, StructurePiece s) {
+    private static boolean matchesStructureWithTolerance(long structureSeed48, StructurePiece s) {
         long seed = s.regX() * REGION_X_MULT + s.regZ() * REGION_Z_MULT + structureSeed48 + s.type().salt;
         seed = (seed ^ LCG_MULT) & LCG_MASK;
 
-        if (s.type().linear) {
-            seed = (seed * LCG_MULT + LCG_ADD) & LCG_MASK;
-            int offX = nextIntBounded(seed, s.bound());
-            if (offX != s.offX()) return false;
-
-            seed = nextSeed(seed, s.bound());
-            int offZ = nextIntBounded(seed, s.bound());
-            return offZ == s.offZ();
-        } else {
-            seed = (seed * LCG_MULT + LCG_ADD) & LCG_MASK;
-            int x1 = nextIntBounded(seed, s.bound());
-            seed = nextSeed(seed, s.bound());
-            int x2 = nextIntBounded(seed, s.bound());
-            if (((x1 + x2) >>> 1) != s.offX()) return false;
-
-            seed = nextSeed(seed, s.bound());
-            int z1 = nextIntBounded(seed, s.bound());
-            seed = nextSeed(seed, s.bound());
-            int z2 = nextIntBounded(seed, s.bound());
-            return ((z1 + z2) >>> 1) == s.offZ();
-        }
-    }
-
-    private static int nextIntBounded(long advancedSeed, int bound) {
-        if ((bound & -bound) == bound) {
-            return (int) ((bound * (advancedSeed >>> 17)) >> 31);
-        }
-        int bits = (int) (advancedSeed >>> 17);
-        int val = bits % bound;
-        while (bits - val + (bound - 1) < 0) {
-            advancedSeed = (advancedSeed * LCG_MULT + LCG_ADD) & LCG_MASK;
-            bits = (int) (advancedSeed >>> 17);
-            val = bits % bound;
-        }
-        return val;
-    }
-
-    private static long nextSeed(long currentAdvancedSeed, int prevBound) {
-        if ((prevBound & -prevBound) != prevBound) {
-            int bits = (int) (currentAdvancedSeed >>> 17);
-            int val = bits % prevBound;
-            while (bits - val + (prevBound - 1) < 0) {
-                currentAdvancedSeed = (currentAdvancedSeed * LCG_MULT + LCG_ADD) & LCG_MASK;
-                bits = (int) (currentAdvancedSeed >>> 17);
-                val = bits % prevBound;
-            }
-        }
-        return (currentAdvancedSeed * LCG_MULT + LCG_ADD) & LCG_MASK;
-    }
-
-    private long lift48To64WorldSeed(long structureSeed48) {
-        int low32 = (int) structureSeed48;
-        long signExtended = (long) low32;
-        if ((signExtended & LCG_MASK) == (structureSeed48 & LCG_MASK)) {
-            info("Stage 3 [48->64 Lift]: Detected 32-bit / String-hashed world seed!");
-            return signExtended;
-        }
-
-        if (!dungeons.isEmpty()) {
-            DungeonSample sample = dungeons.get(0);
-            for (long upper16 = 0; upper16 < 65536L; upper16++) {
-                long candidate64 = (upper16 << 48) | (structureSeed48 & LCG_MASK);
-                if (matchesDungeonHeuristic(candidate64, sample)) {
-                    info("Stage 3 [48->64 Lift]: Lifted upper 16 bits via Dungeon pattern!");
-                    return candidate64;
-                }
-            }
-        }
-
-        info("Stage 3 [48->64 Lift]: Using 48-bit structure seed directly.");
-        return structureSeed48;
-    }
-
-    private static boolean matchesDungeonHeuristic(long worldSeed64, DungeonSample d) {
-        long mixed = worldSeed64 ^ (worldSeed64 >>> 32);
-        mixed = (mixed * 0xff51afd7ed558ccdL);
-        mixed ^= mixed >>> 33;
-        long popSeed = mixed + ((long) (d.spawnerPos().getX() >> 4) * REGION_X_MULT) + ((long) (d.spawnerPos().getZ() >> 4) * REGION_Z_MULT);
-        long lcg = (popSeed ^ LCG_MULT) & LCG_MASK;
-
-        int matches = 0;
-        int total = 0;
-        for (int i = 0; i < 49; i++) {
-            if (((d.solidMask() >>> i) & 1L) == 0) continue;
-            lcg = (lcg * LCG_MULT + LCG_ADD) & LCG_MASK;
-            boolean isMossy = ((lcg >>> 17) % 4) != 0;
-            boolean actualMossy = ((d.floorBits() >>> i) & 1L) != 0;
-            if (isMossy == actualMossy) matches++;
-            total++;
-        }
-        return total >= 20 && matches == total;
-    }
-
-    @EventHandler
-    private void onRender3D(Render3DEvent event) {
-        if (!renderAnchors.get() || mc.level == null || structures.isEmpty()) return;
-
-        SettingColor line = anchorColor.get();
-        SettingColor side = new SettingColor(line.r, line.g, line.b, 45);
-
-        for (StructurePiece piece : structures) {
-            BlockPos p = piece.markerPos();
-            event.renderer.box(
-                p.getX() - 1.5, p.getY() - 1.5, p.getZ() - 1.5,
-                p.getX() + 1.5, p.getY() + 1.5, p.getZ() + 1.5,
-                side, line, ShapeMode.Both, 0
-            );
-        }
-    }
-}
+        int predOffX;
