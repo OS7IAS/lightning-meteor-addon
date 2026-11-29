@@ -12,9 +12,12 @@
   },
   "icon": "assets/template/icon.png",
   "environment": "client",
-  "entrypoints": {
+ "entrypoints": {
     "meteor": [
       "com.example.addon.AddonTemplate"
+    ],
+    "seedcrackerx": [
+      "com.example.addon.SeedCrackerXBridge"
     ]
   },
   "mixins": [
