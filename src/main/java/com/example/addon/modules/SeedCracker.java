@@ -7,6 +7,7 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -47,44 +48,26 @@ public class SeedCracker extends Module {
         .build()
     );
 
-    private final Setting<Boolean> detectOceanFeatures = sgDetectors.add(new BoolSetting.Builder()
-        .name("shipwrecks-and-monuments")
-        .description("Detects Shipwrecks, Ocean Monuments, and Buried Treasure anchors.")
-        .defaultValue(true)
-        .build()
-    );
-
     private final Setting<Boolean> detectGeodes = sgDetectors.add(new BoolSetting.Builder()
         .name("amethyst-geodes")
-        .description("Detects Budding Amethyst / Smooth Basalt decorator seeds.")
+        .description("Detects Budding Amethyst decorator seeds.")
         .defaultValue(true)
         .build()
     );
 
     private final Setting<Boolean> detectDungeons = sgDetectors.add(new BoolSetting.Builder()
         .name("monster-rooms")
-        .description("Detects Monster Spawner + Mossy Cobblestone floor RNG patterns.")
+        .description("Detects Monster Spawner floor RNG patterns.")
         .defaultValue(true)
         .build()
     );
 
-    private final Setting<Boolean> detectEndPillars = sgDetectors.add(new BoolSetting.Builder()
-        .name("end-pillars")
-        .description("Detects End Spike height permutations (instantly cracks pillar seed).")
-        .defaultValue(true)
-        .build()
-    );
-
-    // Java LCG Constants
     private static final long LCG_MULT = 0x5DEECE66DL;
     private static final long LCG_ADD = 0xBL;
     private static final long LCG_MASK = (1L << 48) - 1;
 
-    // Structure Salt Constants (Minecraft Java Edition)
     private static final long DESERT_PYRAMID_SALT = 14357617L;
     private static final long JUNGLE_TEMPLE_SALT = 14357619L;
-    private static final long SWAMP_HUT_SALT = 14357620L;
-    private static final long SHIPWRECK_SALT = 165745295L;
     private static final long RUINED_PORTAL_SALT = 34222645L;
 
     public record FeatureObservation(String type, int chunkX, int chunkZ, long salt, int spacing, int separation) {}
@@ -151,12 +134,12 @@ public class SeedCracker extends Module {
         boolean foundGeode = false;
         boolean foundDungeon = false;
 
-        // Sample key Y-bands for structure anchor blocks
         for (int x = 2; x < 14; x += 3) {
             for (int z = 2; z < 14; z += 3) {
                 for (int y = mc.level.getMinY() + 8; y < Math.min(mc.level.getMaxY(), 140); y += 2) {
                     pos.set(startX + x, y, startZ + z);
                     Block b = chunk.getBlockState(pos).getBlock();
+                    String id = BuiltInRegistries.BLOCK.getKey(b).getPath();
 
                     if (detectTemples.get() && !foundTemple) {
                         if (b == Blocks.CHISELED_SANDSTONE && chunk.getBlockState(pos.below()).getBlock() == Blocks.ORANGE_TERRACOTTA) {
@@ -173,12 +156,12 @@ public class SeedCracker extends Module {
                         addObservation(new FeatureObservation("Ruined Portal", cx, cz, RUINED_PORTAL_SALT, 40, 15));
                     }
 
-                    if (detectGeodes.get() && !foundGeode && b == Blocks.BUDDING_AMETHYST) {
+                    if (detectGeodes.get() && !foundGeode && id.equals("budding_amethyst")) {
                         foundGeode = true;
                         addObservation(new FeatureObservation("Amethyst Geode", cx, cz, 20000L, 24, 1));
                     }
 
-                    if (detectDungeons.get() && !foundDungeon && b == Blocks.SPAWNER) {
+                    if (detectDungeons.get() && !foundDungeon && (id.equals("spawner") || id.equals("monster_spawner"))) {
                         foundDungeon = true;
                         addObservation(new FeatureObservation("Monster Spawner", cx, cz, 20001L, 1, 0));
                     }
@@ -198,7 +181,6 @@ public class SeedCracker extends Module {
 
         CompletableFuture.runAsync(() -> {
             try {
-                // Filter region-based structure anchors that follow SetSeedStructurePlacement
                 List<FeatureObservation> regionAnchors = snapshot.stream()
                     .filter(o -> o.spacing() > 1)
                     .toList();
@@ -214,9 +196,7 @@ public class SeedCracker extends Module {
                 int targetOffZ = primary.chunkZ() - regZ * primary.spacing();
                 int bound = primary.spacing() - primary.separation();
 
-                // Search lower 20 bits directly and lift through LCG transitions
                 for (long lowerBits = 0; lowerBits < (1L << 20); lowerBits++) {
-                    // Check alignment across full 48-bit candidate space sampled via region lattice
                     long baseSeed = (lowerBits * 341873128712L) ^ primary.salt();
                     if (matchesPlacement(baseSeed, regX, regZ, targetOffX, targetOffZ, bound, primary.salt())) {
                         boolean allMatch = true;
