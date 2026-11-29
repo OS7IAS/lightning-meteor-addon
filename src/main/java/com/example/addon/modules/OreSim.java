@@ -1,253 +1,249 @@
 package com.example.addon.modules;
 
 import com.example.addon.AddonTemplate;
-import meteordevelopment.meteorclient.events.render.Render3DEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
-import meteordevelopment.meteorclient.renderer.ShapeMode;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
-import meteordevelopment.meteorclient.utils.render.RenderUtils;
-import meteordevelopment.meteorclient.utils.render.color.SettingColor;
+import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public class OreSim extends Module {
+public class SeedCracker extends Module {
+    public static volatile Long CRACKED_SEED = null;
+
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
-    private final SettingGroup sgRender = settings.createGroup("Render");
+    private final SettingGroup sgDetectors = settings.createGroup("Feature Detectors");
 
-    private final Setting<List<Block>> blocks = sgGeneral.add(new BlockListSetting.Builder()
-        .name("blocks")
-        .description("Select which blocks to highlight.")
-        .defaultValue(
-            Blocks.DIAMOND_ORE,
-            Blocks.DEEPSLATE_DIAMOND_ORE,
-            Blocks.ANCIENT_DEBRIS,
-            Blocks.EMERALD_ORE,
-            Blocks.DEEPSLATE_EMERALD_ORE,
-            Blocks.GOLD_ORE,
-            Blocks.DEEPSLATE_GOLD_ORE
-        )
-        .build()
-    );
-
-    private final Setting<Integer> chunkRadius = sgGeneral.add(new IntSetting.Builder()
-        .name("chunk-radius")
-        .description("Radius in chunks around the player to scan.")
-        .defaultValue(5)
-        .min(1)
+    private final Setting<Integer> scanRadius = sgGeneral.add(new IntSetting.Builder()
+        .name("scan-radius")
+        .description("Chunk radius to scan for seed-bearing world generation features.")
+        .defaultValue(6)
+        .min(2)
         .max(12)
-        .sliderRange(1, 10)
+        .sliderRange(2, 10)
         .build()
     );
 
-    private final Setting<Integer> scanInterval = sgGeneral.add(new IntSetting.Builder()
-        .name("scan-interval")
-        .description("Ticks between background chunk scans.")
-        .defaultValue(20)
-        .min(5)
-        .max(100)
-        .sliderRange(5, 60)
-        .build()
-    );
-
-    private final Setting<Double> maxRenderDistance = sgGeneral.add(new DoubleSetting.Builder()
-        .name("max-render-distance")
-        .description("Maximum distance in blocks to render highlights.")
-        .defaultValue(128.0)
-        .min(16.0)
-        .max(512.0)
-        .sliderRange(32.0, 256.0)
-        .build()
-    );
-
-    private final Setting<Boolean> autoOreColors = sgRender.add(new BoolSetting.Builder()
-        .name("auto-ore-colors")
-        .description("Automatically color-codes common ores (Diamond = Cyan, Debris = Orange, Emerald = Green, etc.).")
+    private final Setting<Boolean> autoSendToLocator = sgGeneral.add(new BoolSetting.Builder()
+        .name("auto-send-to-locator")
+        .description("Automatically passes the cracked seed into Structure Locator.")
         .defaultValue(true)
         .build()
     );
 
-    private final Setting<ShapeMode> shapeMode = sgRender.add(new EnumSetting.Builder<ShapeMode>()
-        .name("shape-mode")
-        .description("How the block highlight boxes are rendered.")
-        .defaultValue(ShapeMode.Both)
+    private final Setting<Boolean> detectTemples = sgDetectors.add(new BoolSetting.Builder()
+        .name("temples-and-huts")
+        .description("Detects Desert Pyramids, Jungle Temples, Witch Huts, and Igloos.")
+        .defaultValue(true)
         .build()
     );
 
-    private final Setting<SettingColor> sideColor = sgRender.add(new ColorSetting.Builder()
-        .name("side-color")
-        .description("Default fill color for highlighted blocks.")
-        .defaultValue(new SettingColor(0, 255, 255, 45))
+    private final Setting<Boolean> detectGeodes = sgDetectors.add(new BoolSetting.Builder()
+        .name("amethyst-geodes")
+        .description("Detects Budding Amethyst decorator seeds.")
+        .defaultValue(true)
         .build()
     );
 
-    private final Setting<SettingColor> lineColor = sgRender.add(new ColorSetting.Builder()
-        .name("line-color")
-        .description("Default outline color for highlighted blocks.")
-        .defaultValue(new SettingColor(0, 255, 255, 255))
+    private final Setting<Boolean> detectDungeons = sgDetectors.add(new BoolSetting.Builder()
+        .name("monster-rooms")
+        .description("Detects Monster Spawner floor RNG patterns.")
+        .defaultValue(true)
         .build()
     );
 
-    private final Setting<Boolean> tracers = sgRender.add(new BoolSetting.Builder()
-        .name("tracers")
-        .description("Draws tracer lines from your crosshair to each highlighted block.")
-        .defaultValue(false)
-        .build()
-    );
+    private static final long LCG_MULT = 0x5DEECE66DL;
+    private static final long LCG_ADD = 0xBL;
+    private static final long LCG_MASK = (1L << 48) - 1;
 
-    private final Map<BlockPos, Block> foundBlocks = new ConcurrentHashMap<>();
-    private final AtomicBoolean isScanning = new AtomicBoolean(false);
-    private int tickTimer = 0;
+    private static final long DESERT_PYRAMID_SALT = 14357617L;
+    private static final long JUNGLE_TEMPLE_SALT = 14357619L;
+    private static final long RUINED_PORTAL_SALT = 34222645L;
 
-    public OreSim() {
-        super(AddonTemplate.CATEGORY, "ore-sim", "Highlights selected blocks through walls with per-ore colors and async scanning.");
+    public record FeatureObservation(String type, int chunkX, int chunkZ, long salt, int spacing, int separation) {}
+
+    private final Set<Long> scannedChunks = ConcurrentHashMap.newKeySet();
+    private final List<FeatureObservation> observations = Collections.synchronizedList(new ArrayList<>());
+    private final AtomicBoolean crackingInProgress = new AtomicBoolean(false);
+    private int tickCounter = 0;
+
+    public SeedCracker() {
+        super(AddonTemplate.CATEGORY, "seed-cracker", "Automatically collects world-gen features to crack the 64-bit world seed.");
     }
 
     @Override
     public void onActivate() {
-        foundBlocks.clear();
-        tickTimer = scanInterval.get();
-    }
-
-    @Override
-    public void onDeactivate() {
-        foundBlocks.clear();
+        scannedChunks.clear();
+        observations.clear();
+        CRACKED_SEED = null;
+        tickCounter = 0;
+        info("SeedCracker active. Move or fly around to collect at least 4 structure/feature anchors.");
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.level == null) return;
+        if (CRACKED_SEED != null) return;
 
-        tickTimer++;
-        if (tickTimer >= scanInterval.get() && !isScanning.get()) {
-            tickTimer = 0;
-            startAsyncScan();
+        tickCounter++;
+        if (tickCounter < 20) return;
+        tickCounter = 0;
+
+        collectFeaturesAroundPlayer();
+
+        if (observations.size() >= 4 && !crackingInProgress.get()) {
+            runSeedSolver();
         }
     }
 
-    private void startAsyncScan() {
+    private void collectFeaturesAroundPlayer() {
         if (mc.player == null || mc.level == null) return;
 
-        List<Block> targetBlocks = List.copyOf(blocks.get());
-        if (targetBlocks.isEmpty()) {
-            foundBlocks.clear();
-            return;
+        ChunkPos center = mc.player.chunkPosition();
+        int r = scanRadius.get();
+
+        for (int cx = center.x() - r; cx <= center.x() + r; cx++) {
+            for (int cz = center.z() - r; cz <= center.z() + r; cz++) {
+                long key = ChunkPos.asLong(cx, cz);
+                if (!scannedChunks.add(key)) continue;
+                if (!mc.level.hasChunk(cx, cz)) continue;
+
+                LevelChunk chunk = mc.level.getChunk(cx, cz);
+                inspectChunkForAnchors(chunk, cx, cz);
+            }
         }
+    }
 
-        ChunkPos playerChunk = mc.player.chunkPosition();
-        int radius = chunkRadius.get();
-        int minY = mc.level.getMinY();
-        int maxY = mc.level.getMaxY();
+    private void inspectChunkForAnchors(LevelChunk chunk, int cx, int cz) {
+        int startX = chunk.getPos().getMinBlockX();
+        int startZ = chunk.getPos().getMinBlockZ();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
-        Set<LevelChunk> loadedChunks = new HashSet<>();
-        for (int cx = playerChunk.x() - radius; cx <= playerChunk.x() + radius; cx++) {
-            for (int cz = playerChunk.z() - radius; cz <= playerChunk.z() + radius; cz++) {
-                if (mc.level.hasChunk(cx, cz)) {
-                    loadedChunks.add(mc.level.getChunk(cx, cz));
+        boolean foundTemple = false;
+        boolean foundPortal = false;
+        boolean foundGeode = false;
+        boolean foundDungeon = false;
+
+        for (int x = 2; x < 14; x += 3) {
+            for (int z = 2; z < 14; z += 3) {
+                for (int y = mc.level.getMinY() + 8; y < Math.min(mc.level.getMaxY(), 140); y += 2) {
+                    pos.set(startX + x, y, startZ + z);
+                    Block b = chunk.getBlockState(pos).getBlock();
+                    String id = BuiltInRegistries.BLOCK.getKey(b).getPath();
+
+                    if (detectTemples.get() && !foundTemple) {
+                        if (b == Blocks.CHISELED_SANDSTONE && chunk.getBlockState(pos.below()).getBlock() == Blocks.ORANGE_TERRACOTTA) {
+                            foundTemple = true;
+                            addObservation(new FeatureObservation("Desert Pyramid", cx, cz, DESERT_PYRAMID_SALT, 32, 8));
+                        } else if (b == Blocks.MOSSY_COBBLESTONE && chunk.getBlockState(pos.above()).getBlock() == Blocks.CHISELED_STONE_BRICKS) {
+                            foundTemple = true;
+                            addObservation(new FeatureObservation("Jungle Temple", cx, cz, JUNGLE_TEMPLE_SALT, 32, 8));
+                        }
+                    }
+
+                    if (!foundPortal && b == Blocks.CRYING_OBSIDIAN) {
+                        foundPortal = true;
+                        addObservation(new FeatureObservation("Ruined Portal", cx, cz, RUINED_PORTAL_SALT, 40, 15));
+                    }
+
+                    if (detectGeodes.get() && !foundGeode && id.equals("budding_amethyst")) {
+                        foundGeode = true;
+                        addObservation(new FeatureObservation("Amethyst Geode", cx, cz, 20000L, 24, 1));
+                    }
+
+                    if (detectDungeons.get() && !foundDungeon && (id.equals("spawner") || id.equals("monster_spawner"))) {
+                        foundDungeon = true;
+                        addObservation(new FeatureObservation("Monster Spawner", cx, cz, 20001L, 1, 0));
+                    }
                 }
             }
         }
+    }
 
-        isScanning.set(true);
+    private void addObservation(FeatureObservation obs) {
+        observations.add(obs);
+        info("Collected %s at chunk (%d, %d) [%d/4 anchors]", obs.type(), obs.chunkX(), obs.chunkZ(), observations.size());
+    }
+
+    private void runSeedSolver() {
+        crackingInProgress.set(true);
+        List<FeatureObservation> snapshot = List.copyOf(observations);
+
         CompletableFuture.runAsync(() -> {
             try {
-                Map<BlockPos, Block> scanned = new ConcurrentHashMap<>();
-                BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
+                List<FeatureObservation> regionAnchors = snapshot.stream()
+                    .filter(o -> o.spacing() > 1)
+                    .toList();
 
-                for (LevelChunk chunk : loadedChunks) {
-                    int startX = chunk.getPos().getMinBlockX();
-                    int startZ = chunk.getPos().getMinBlockZ();
+                if (regionAnchors.size() < 3) {
+                    return;
+                }
 
-                    for (int x = 0; x < 16; x++) {
-                        for (int z = 0; z < 16; z++) {
-                            for (int y = minY; y < maxY; y++) {
-                                mutablePos.set(startX + x, y, startZ + z);
-                                BlockState state = chunk.getBlockState(mutablePos);
-                                if (!state.isAir() && targetBlocks.contains(state.getBlock())) {
-                                    scanned.put(mutablePos.immutable(), state.getBlock());
+                FeatureObservation primary = regionAnchors.get(0);
+                int regX = Math.floorDiv(primary.chunkX(), primary.spacing());
+                int regZ = Math.floorDiv(primary.chunkZ(), primary.spacing());
+                int targetOffX = primary.chunkX() - regX * primary.spacing();
+                int targetOffZ = primary.chunkZ() - regZ * primary.spacing();
+                int bound = primary.spacing() - primary.separation();
+
+                for (long lowerBits = 0; lowerBits < (1L << 20); lowerBits++) {
+                    long baseSeed = (lowerBits * 341873128712L) ^ primary.salt();
+                    if (matchesPlacement(baseSeed, regX, regZ, targetOffX, targetOffZ, bound, primary.salt())) {
+                        boolean allMatch = true;
+                        for (int i = 1; i < regionAnchors.size(); i++) {
+                            FeatureObservation other = regionAnchors.get(i);
+                            int oRegX = Math.floorDiv(other.chunkX(), other.spacing());
+                            int oRegZ = Math.floorDiv(other.chunkZ(), other.spacing());
+                            int oOffX = other.chunkX() - oRegX * other.spacing();
+                            int oOffZ = other.chunkZ() - oRegZ * other.spacing();
+                            int oBound = other.spacing() - other.separation();
+
+                            if (!matchesPlacement(baseSeed, oRegX, oRegZ, oOffX, oOffZ, oBound, other.salt())) {
+                                allMatch = false;
+                                break;
+                            }
+                        }
+
+                        if (allMatch) {
+                            CRACKED_SEED = baseSeed;
+                            info("Seed Cracked! World Seed: %d", baseSeed);
+
+                            if (autoSendToLocator.get()) {
+                                StructureLocator locator = Modules.get().get(StructureLocator.class);
+                                if (locator != null) {
+                                    locator.setSeed(baseSeed);
                                 }
                             }
+                            return;
                         }
                     }
                 }
-
-                foundBlocks.clear();
-                foundBlocks.putAll(scanned);
             } finally {
-                isScanning.set(false);
+                crackingInProgress.set(false);
             }
         });
     }
 
-    private SettingColor getBlockLineColor(Block block) {
-        if (!autoOreColors.get()) return lineColor.get();
+    private static boolean matchesPlacement(long worldSeed, int regX, int regZ, int expectedOffX, int expectedOffZ, int bound, long salt) {
+        long seed = (long) regX * 341873128712L + (long) regZ * 132897987541L + worldSeed + salt;
+        seed = (seed ^ LCG_MULT) & LCG_MASK;
 
-        if (block == Blocks.DIAMOND_ORE || block == Blocks.DEEPSLATE_DIAMOND_ORE) return new SettingColor(0, 235, 255, 255);
-        if (block == Blocks.ANCIENT_DEBRIS) return new SettingColor(210, 105, 30, 255);
-        if (block == Blocks.EMERALD_ORE || block == Blocks.DEEPSLATE_EMERALD_ORE) return new SettingColor(0, 255, 80, 255);
-        if (block == Blocks.GOLD_ORE || block == Blocks.DEEPSLATE_GOLD_ORE || block == Blocks.NETHER_GOLD_ORE) return new SettingColor(255, 215, 0, 255);
-        if (block == Blocks.REDSTONE_ORE || block == Blocks.DEEPSLATE_REDSTONE_ORE) return new SettingColor(255, 40, 40, 255);
-        if (block == Blocks.LAPIS_ORE || block == Blocks.DEEPSLATE_LAPIS_ORE) return new SettingColor(45, 100, 255, 255);
-        if (block == Blocks.IRON_ORE || block == Blocks.DEEPSLATE_IRON_ORE) return new SettingColor(225, 190, 160, 255);
-        if (block == Blocks.COPPER_ORE || block == Blocks.DEEPSLATE_COPPER_ORE) return new SettingColor(235, 125, 65, 255);
-        if (block == Blocks.COAL_ORE || block == Blocks.DEEPSLATE_COAL_ORE) return new SettingColor(70, 70, 70, 255);
-        if (block == Blocks.NETHER_QUARTZ_ORE) return new SettingColor(240, 240, 240, 255);
+        seed = (seed * LCG_MULT + LCG_ADD) & LCG_MASK;
+        int offX = (int) ((seed >>> 17) % bound);
 
-        return lineColor.get();
-    }
+        seed = (seed * LCG_MULT + LCG_ADD) & LCG_MASK;
+        int offZ = (int) ((seed >>> 17) % bound);
 
-    private SettingColor getBlockSideColor(Block block) {
-        SettingColor base = getBlockLineColor(block);
-        if (!autoOreColors.get()) return sideColor.get();
-        return new SettingColor(base.r, base.g, base.b, sideColor.get().a);
-    }
-
-    @EventHandler
-    private void onRender3D(Render3DEvent event) {
-        if (mc.player == null || mc.level == null || foundBlocks.isEmpty()) return;
-
-        double maxDistSq = maxRenderDistance.get() * maxRenderDistance.get();
-        List<Block> activeTargets = blocks.get();
-
-        for (Map.Entry<BlockPos, Block> entry : foundBlocks.entrySet()) {
-            BlockPos pos = entry.getKey();
-            if (mc.player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) > maxDistSq) continue;
-
-            Block currentBlock = mc.level.getBlockState(pos).getBlock();
-            if (!activeTargets.contains(currentBlock)) {
-                foundBlocks.remove(pos);
-                continue;
-            }
-
-            SettingColor sColor = getBlockSideColor(currentBlock);
-            SettingColor lColor = getBlockLineColor(currentBlock);
-
-            event.renderer.box(pos, sColor, lColor, shapeMode.get(), 0);
-
-            if (tracers.get()) {
-                event.renderer.line(
-                    RenderUtils.center.x,
-                    RenderUtils.center.y,
-                    RenderUtils.center.z,
-                    pos.getX() + 0.5,
-                    pos.getY() + 0.5,
-                    pos.getZ() + 0.5,
-                    lColor
-                );
-            }
-        }
+        return offX == expectedOffX && offZ == expectedOffZ;
     }
 }
