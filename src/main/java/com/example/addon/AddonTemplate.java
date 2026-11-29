@@ -7,18 +7,17 @@ import meteordevelopment.meteorclient.addons.GithubRepo;
 import meteordevelopment.meteorclient.addons.MeteorAddon;
 import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Modules;
-import net.minecraft.item.Items;
+import net.minecraft.world.item.Items;
 import org.slf4j.Logger;
 
 public class AddonTemplate extends MeteorAddon {
     public static final Logger LOG = LogUtils.getLogger();
-    public static final Category CATEGORY = new Category("Custom Utility", Items.COMMAND_BLOCK.getDefaultStack());
+    public static final Category CATEGORY = new Category("Custom Utility", Items.COMMAND_BLOCK.getDefaultInstance());
 
     @Override
     public void onInitialize() {
         LOG.info("Initializing Custom Utility Meteor Addon");
 
-        // Register Modules
         Modules.get().add(new CreativeFlight());
         Modules.get().add(new OreSim());
     }
@@ -35,6 +34,6 @@ public class AddonTemplate extends MeteorAddon {
 
     @Override
     public GithubRepo getRepo() {
-        return new GithubRepo("ExampleUser", "meteor-custom-addon");
+        return new GithubRepo("ExampleUser", "lightning-meteor-addon");
     }
 }
