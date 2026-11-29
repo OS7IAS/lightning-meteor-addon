@@ -15,6 +15,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -160,7 +161,8 @@ public class AutoClutch extends Module {
             return;
         }
 
-        if (mc.level.dimensionType().ultraWarm() && mode.get() == ClutchMode.Auto) {
+        boolean isNether = mc.level.dimension() == Level.NETHER;
+        if (isNether && mode.get() == ClutchMode.Auto) {
             return;
         }
 
@@ -206,7 +208,7 @@ public class AutoClutch extends Module {
     }
 
     private void executeHotbarClutch(BlockPos groundPos) {
-        if (mc.player == null) return;
+        if (mc.player == null || mc.level == null) return;
 
         if (useFixedHotbarSlot.get()) {
             InvUtils.swap(hotbarSlot.get() - 1, false);
@@ -215,7 +217,7 @@ public class AutoClutch extends Module {
         ItemStack held = mc.player.getMainHandItem();
         if (held.isEmpty() || !isClutchableItem(held.getItem())) return;
 
-        if (held.getItem() == Items.WATER_BUCKET && mc.level != null && mc.level.dimensionType().ultraWarm()) {
+        if (held.getItem() == Items.WATER_BUCKET && mc.level.dimension() == Level.NETHER) {
             return;
         }
 
@@ -238,10 +240,8 @@ public class AutoClutch extends Module {
                 Vec3 hitVec = new Vec3(groundPos.getX() + 0.5, groundPos.getY() + 1.0, groundPos.getZ() + 0.5);
                 BlockHitResult hitResult = new BlockHitResult(hitVec, Direction.UP, groundPos, false);
                 mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hitResult);
-                mc.player.swing(InteractionHand.MAIN_HAND);
             } else {
                 mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
-                mc.player.swing(InteractionHand.MAIN_HAND);
             }
 
             if (isWaterBucket) {
@@ -279,7 +279,6 @@ public class AutoClutch extends Module {
                     mc.player.setXRot(90.0f);
                 }
                 mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
-                mc.player.swing(InteractionHand.MAIN_HAND);
             };
 
             if (silentRotate.get()) {
@@ -305,7 +304,7 @@ public class AutoClutch extends Module {
                 return null;
             }
 
-            if (!state.isAir() && state.blocksMotion()) {
+            if (!state.isAir() && !state.getCollisionShape(mc.level, check).isEmpty()) {
                 return check;
             }
         }
@@ -322,3 +321,4 @@ public class AutoClutch extends Module {
             || name.contains("scaffolding");
     }
 }
+// VERIFIED 26.1
