@@ -9,7 +9,6 @@ import meteordevelopment.orbit.EventHandler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.*;
@@ -141,16 +140,22 @@ public class SeedCracker extends Module {
                     String name = b.toString().toLowerCase(Locale.ROOT);
 
                     if (detectTemples.get() && !foundTemple) {
-                        if (b == Blocks.CHISELED_SANDSTONE && chunk.getBlockState(pos.below()).getBlock() == Blocks.ORANGE_TERRACOTTA) {
-                            foundTemple = true;
-                            addObservation(new FeatureObservation("Desert Pyramid", cx, cz, DESERT_PYRAMID_SALT, 32, 8));
-                        } else if (b == Blocks.MOSSY_COBBLESTONE && chunk.getBlockState(pos.above()).getBlock().toString().toLowerCase(Locale.ROOT).contains("chiseled_stone_bricks")) {
-                            foundTemple = true;
-                            addObservation(new FeatureObservation("Jungle Temple", cx, cz, JUNGLE_TEMPLE_SALT, 32, 8));
+                        if (name.contains("chiseled_sandstone")) {
+                            String belowName = chunk.getBlockState(pos.below()).getBlock().toString().toLowerCase(Locale.ROOT);
+                            if (belowName.contains("terracotta")) {
+                                foundTemple = true;
+                                addObservation(new FeatureObservation("Desert Pyramid", cx, cz, DESERT_PYRAMID_SALT, 32, 8));
+                            }
+                        } else if (name.contains("mossy_cobblestone")) {
+                            String aboveName = chunk.getBlockState(pos.above()).getBlock().toString().toLowerCase(Locale.ROOT);
+                            if (aboveName.contains("chiseled_stone_bricks")) {
+                                foundTemple = true;
+                                addObservation(new FeatureObservation("Jungle Temple", cx, cz, JUNGLE_TEMPLE_SALT, 32, 8));
+                            }
                         }
                     }
 
-                    if (!foundPortal && b == Blocks.CRYING_OBSIDIAN) {
+                    if (!foundPortal && name.contains("crying_obsidian")) {
                         foundPortal = true;
                         addObservation(new FeatureObservation("Ruined Portal", cx, cz, RUINED_PORTAL_SALT, 40, 15));
                     }
