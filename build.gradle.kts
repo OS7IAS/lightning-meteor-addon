@@ -33,9 +33,7 @@ dependencies {
     // Meteor
     implementation(libs.meteor.client)
 
-    compileOnly("com.github.19MisterX98.SeedcrackerX:seedcrackerx-api:master-SNAPSHOT") {
-        transitive = false
-    }
+    
 }
 
 java {
