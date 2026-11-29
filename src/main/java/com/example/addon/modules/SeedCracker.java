@@ -138,12 +138,13 @@ public class SeedCracker extends Module {
                 for (int y = mc.level.getMinY() + 8; y < Math.min(mc.level.getMaxY(), 140); y += 2) {
                     pos.set(startX + x, y, startZ + z);
                     Block b = chunk.getBlockState(pos).getBlock();
+                    String name = b.toString().toLowerCase(Locale.ROOT);
 
                     if (detectTemples.get() && !foundTemple) {
                         if (b == Blocks.CHISELED_SANDSTONE && chunk.getBlockState(pos.below()).getBlock() == Blocks.ORANGE_TERRACOTTA) {
                             foundTemple = true;
                             addObservation(new FeatureObservation("Desert Pyramid", cx, cz, DESERT_PYRAMID_SALT, 32, 8));
-                        } else if (b == Blocks.MOSSY_COBBLESTONE && chunk.getBlockState(pos.above()).getBlock() == Blocks.CHISELED_STONE_BRICKS) {
+                        } else if (b == Blocks.MOSSY_COBBLESTONE && chunk.getBlockState(pos.above()).getBlock().toString().toLowerCase(Locale.ROOT).contains("chiseled_stone_bricks")) {
                             foundTemple = true;
                             addObservation(new FeatureObservation("Jungle Temple", cx, cz, JUNGLE_TEMPLE_SALT, 32, 8));
                         }
@@ -154,12 +155,12 @@ public class SeedCracker extends Module {
                         addObservation(new FeatureObservation("Ruined Portal", cx, cz, RUINED_PORTAL_SALT, 40, 15));
                     }
 
-                    if (detectGeodes.get() && !foundGeode && b == Blocks.BUDDING_AMETHYST) {
+                    if (detectGeodes.get() && !foundGeode && name.contains("budding_amethyst")) {
                         foundGeode = true;
                         addObservation(new FeatureObservation("Amethyst Geode", cx, cz, 20000L, 24, 1));
                     }
 
-                    if (detectDungeons.get() && !foundDungeon && b == Blocks.SPAWNER) {
+                    if (detectDungeons.get() && !foundDungeon && name.contains("spawner")) {
                         foundDungeon = true;
                         addObservation(new FeatureObservation("Monster Spawner", cx, cz, 20001L, 1, 0));
                     }
