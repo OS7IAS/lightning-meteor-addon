@@ -2,6 +2,8 @@ package com.example.addon;
 
 import com.example.addon.modules.CreativeFlight;
 import com.example.addon.modules.OreSim;
+import com.example.addon.modules.SeedCracker;
+import com.example.addon.modules.StructureLocator;
 import com.mojang.logging.LogUtils;
 import meteordevelopment.meteorclient.addons.GithubRepo;
 import meteordevelopment.meteorclient.addons.MeteorAddon;
@@ -20,6 +22,8 @@ public class AddonTemplate extends MeteorAddon {
 
         Modules.get().add(new CreativeFlight());
         Modules.get().add(new OreSim());
+        Modules.get().add(new SeedCracker());
+        Modules.get().add(new StructureLocator());
     }
 
     @Override
