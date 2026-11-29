@@ -7,7 +7,6 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -139,7 +138,7 @@ public class SeedCracker extends Module {
                 for (int y = mc.level.getMinY() + 8; y < Math.min(mc.level.getMaxY(), 140); y += 2) {
                     pos.set(startX + x, y, startZ + z);
                     Block b = chunk.getBlockState(pos).getBlock();
-                    String id = BuiltInRegistries.BLOCK.getKey(b).getPath();
+                    String desc = b.getDescriptionId();
 
                     if (detectTemples.get() && !foundTemple) {
                         if (b == Blocks.CHISELED_SANDSTONE && chunk.getBlockState(pos.below()).getBlock() == Blocks.ORANGE_TERRACOTTA) {
@@ -156,12 +155,12 @@ public class SeedCracker extends Module {
                         addObservation(new FeatureObservation("Ruined Portal", cx, cz, RUINED_PORTAL_SALT, 40, 15));
                     }
 
-                    if (detectGeodes.get() && !foundGeode && id.equals("budding_amethyst")) {
+                    if (detectGeodes.get() && !foundGeode && desc.endsWith("budding_amethyst")) {
                         foundGeode = true;
                         addObservation(new FeatureObservation("Amethyst Geode", cx, cz, 20000L, 24, 1));
                     }
 
-                    if (detectDungeons.get() && !foundDungeon && (id.equals("spawner") || id.equals("monster_spawner"))) {
+                    if (detectDungeons.get() && !foundDungeon && (desc.endsWith("spawner") || desc.endsWith("monster_spawner"))) {
                         foundDungeon = true;
                         addObservation(new FeatureObservation("Monster Spawner", cx, cz, 20001L, 1, 0));
                     }
