@@ -3,10 +3,10 @@ package com.example.addon.modules;
 import com.example.addon.AddonTemplate;
 import meteordevelopment.meteorclient.events.render.Render3DEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
-import meteordevelopment.meteorclient.pathing.BaritoneUtils;
 import meteordevelopment.meteorclient.renderer.ShapeMode;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
+import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.meteorclient.utils.render.RenderUtils;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.orbit.EventHandler;
@@ -87,13 +87,6 @@ public class StructureLocator extends Module {
             if (enabled) navigateToNearest();
             else stopBaritone();
         })
-        .build()
-    );
-
-    private final Setting<Boolean> useChatCommandFallback = sgBaritone.add(new BoolSetting.Builder()
-        .name("chat-command-fallback")
-        .description("Sends #goto X Z in chat if Meteor's internal Baritone API is unavailable.")
-        .defaultValue(true)
         .build()
     );
 
@@ -253,32 +246,12 @@ public class StructureLocator extends Module {
         int x = nearestStructurePos.getX();
         int z = nearestStructurePos.getZ();
         info("Starting Baritone navigation to %s at X: %d, Z: %d", targetStructure.get().label, x, z);
-
-        if (BaritoneUtils.IS_AVAILABLE) {
-            try {
-                BaritoneUtils.setGoalXZ(x, z);
-                return;
-            } catch (Throwable ignored) {
-                // Fall back to chat command if Baritone API signature differs
-            }
-        }
-
-        if (useChatCommandFallback.get() && mc.player.connection != null) {
-            mc.player.connection.sendChat("#goto " + x + " " + z);
-        }
+        ChatUtils.sendPlayerMsg("#goto " + x + " " + z);
     }
 
     private void stopBaritone() {
-        if (BaritoneUtils.IS_AVAILABLE) {
-            try {
-                BaritoneUtils.cancelEverything();
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
-
-        if (useChatCommandFallback.get() && mc.player != null && mc.player.connection != null) {
-            mc.player.connection.sendChat("#stop");
+        if (mc.player != null) {
+            ChatUtils.sendPlayerMsg("#stop");
         }
     }
 
@@ -291,7 +264,6 @@ public class StructureLocator extends Module {
         SettingColor color = beaconColor.get();
         SettingColor fill = new SettingColor(color.r, color.g, color.b, 55);
 
-        // Render vertical beacon pillar from bottom to top of world
         event.renderer.box(
             x - 0.5, mc.level.getMinY(), z - 0.5,
             x + 0.5, mc.level.getMaxY(), z + 0.5,
