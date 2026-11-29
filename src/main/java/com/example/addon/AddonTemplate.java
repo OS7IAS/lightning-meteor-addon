@@ -12,7 +12,7 @@ import org.slf4j.Logger;
 
 public class AddonTemplate extends MeteorAddon {
     public static final Logger LOG = LogUtils.getLogger();
-    public static final Category CATEGORY = new Category("Custom Utility", Items.COMMAND_BLOCK.getDefaultInstance());
+    public static final Category CATEGORY = new Category("Custom Utility", Items.COMMAND_BLOCK::getDefaultInstance);
 
     @Override
     public void onInitialize() {
