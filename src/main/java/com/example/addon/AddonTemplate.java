@@ -1,5 +1,6 @@
 package com.example.addon;
 
+import com.example.addon.modules.AutoClutch;
 import com.example.addon.modules.CreativeFlight;
 import com.example.addon.modules.OreSim;
 import com.example.addon.modules.SeedCracker;
@@ -24,6 +25,7 @@ public class AddonTemplate extends MeteorAddon {
         Modules.get().add(new OreSim());
         Modules.get().add(new SeedCracker());
         Modules.get().add(new StructureLocator());
+        Modules.get().add(new AutoClutch());
     }
 
     @Override
@@ -38,6 +40,6 @@ public class AddonTemplate extends MeteorAddon {
 
     @Override
     public GithubRepo getRepo() {
-        return new GithubRepo("ExampleUser", "lightning-meteor-addon");
+        return new GithubRepo("OS7IAS", "lightning-meteor-addon");
     }
 }
