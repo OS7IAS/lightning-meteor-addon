@@ -15,9 +15,6 @@
   "entrypoints": {
     "meteor": [
       "com.example.addon.AddonTemplate"
-    ],
-    "seedcrackerx": [
-      "com.example.addon.SeedCrackerXBridge"
     ]
   },
   "mixins": [
