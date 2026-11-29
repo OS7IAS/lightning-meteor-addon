@@ -1,13 +1,10 @@
 package com.example.addon.modules;
 
 import com.example.addon.AddonTemplate;
-import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
-import meteordevelopment.meteorclient.mixin.PlayerMoveC2SPacketAccessor;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.phys.Vec3;
 
 public class CreativeFlight extends Module {
@@ -24,14 +21,14 @@ public class CreativeFlight extends Module {
         .build()
     );
 
-    private final Setting<Boolean> verticalSpeedMatch = sgGeneral.add(new BooleanSetting.Builder()
+    private final Setting<Boolean> verticalSpeedMatch = sgGeneral.add(new BoolSetting.Builder()
         .name("vertical-speed-match")
         .description("Scales vertical ascent/descent speed proportionally with horizontal flight speed.")
         .defaultValue(true)
         .build()
     );
 
-    private final Setting<Boolean> antiKick = sgAntiKick.add(new BooleanSetting.Builder()
+    private final Setting<Boolean> antiKick = sgAntiKick.add(new BoolSetting.Builder()
         .name("anti-kick")
         .description("Periodically simulates downward motion to bypass vanilla flight kick timers.")
         .defaultValue(true)
@@ -104,15 +101,6 @@ public class CreativeFlight extends Module {
                     mc.player.setPos(mc.player.getX(), mc.player.getY() - 0.04, mc.player.getZ());
                 }
             }
-        }
-    }
-
-    @EventHandler
-    private void onPacketSend(PacketEvent.Send event) {
-        if (!antiKick.get() || mc.player == null) return;
-
-        if (event.packet instanceof ServerboundMovePlayerPacket packet && antiKickTimer == 0) {
-            ((PlayerMoveC2SPacketAccessor) packet).meteor$setOnGround(false);
         }
     }
 }
