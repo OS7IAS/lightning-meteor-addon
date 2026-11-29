@@ -9,12 +9,12 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.render.RenderUtils;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.Collections;
 import java.util.HashSet;
@@ -26,7 +26,6 @@ public class OreSim extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgRender = settings.createGroup("Render");
 
-    // Target Blocks Configuration
     private final Setting<List<Block>> blocks = sgGeneral.add(new BlockListSetting.Builder()
         .name("blocks")
         .description("Select which blocks to highlight.")
@@ -60,7 +59,6 @@ public class OreSim extends Module {
         .build()
     );
 
-    // Visual & Color Configuration
     private final Setting<ShapeMode> shapeMode = sgRender.add(new EnumSetting.Builder<ShapeMode>()
         .name("shape-mode")
         .description("How the block highlight boxes are rendered.")
@@ -99,7 +97,7 @@ public class OreSim extends Module {
     @Override
     public void onActivate() {
         foundBlocks.clear();
-        tickTimer = scanInterval.get(); // Trigger immediate scan on activation
+        tickTimer = scanInterval.get();
     }
 
     @Override
@@ -109,7 +107,7 @@ public class OreSim extends Module {
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
-        if (mc.player == null || mc.world == null) return;
+        if (mc.player == null || mc.level == null) return;
 
         tickTimer++;
         if (tickTimer >= scanInterval.get()) {
@@ -119,7 +117,7 @@ public class OreSim extends Module {
     }
 
     private void scanSurroundingChunks() {
-        if (mc.player == null || mc.world == null) return;
+        if (mc.player == null || mc.level == null) return;
 
         List<Block> targetBlocks = blocks.get();
         if (targetBlocks.isEmpty()) {
@@ -128,20 +126,20 @@ public class OreSim extends Module {
         }
 
         Set<BlockPos> updatedPositions = new HashSet<>();
-        ChunkPos playerChunk = mc.player.getChunkPos();
+        ChunkPos playerChunk = mc.player.chunkPosition();
         int radius = chunkRadius.get();
-        int minY = mc.world.getBottomY();
-        int maxY = mc.world.getTopY();
+        int minY = mc.level.getMinY();
+        int maxY = mc.level.getMaxY();
 
-        BlockPos.Mutable mutablePos = new BlockPos.Mutable();
+        BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
 
-        for (int cx = playerChunk.x - radius; cx <= playerChunk.x + radius; cx++) {
-            for (int cz = playerChunk.z - radius; cz <= playerChunk.z + radius; cz++) {
-                if (!mc.world.isChunkLoaded(cx, cz)) continue;
+        for (int cx = playerChunk.x() - radius; cx <= playerChunk.x() + radius; cx++) {
+            for (int cz = playerChunk.z() - radius; cz <= playerChunk.z() + radius; cz++) {
+                if (!mc.level.hasChunk(cx, cz)) continue;
 
-                WorldChunk chunk = mc.world.getChunk(cx, cz);
-                int startX = chunk.getPos().getStartX();
-                int startZ = chunk.getPos().getStartZ();
+                LevelChunk chunk = mc.level.getChunk(cx, cz);
+                int startX = chunk.getPos().getMinBlockX();
+                int startZ = chunk.getPos().getMinBlockZ();
 
                 for (int x = 0; x < 16; x++) {
                     for (int z = 0; z < 16; z++) {
@@ -150,7 +148,7 @@ public class OreSim extends Module {
                             BlockState state = chunk.getBlockState(mutablePos);
 
                             if (!state.isAir() && targetBlocks.contains(state.getBlock())) {
-                                updatedPositions.add(mutablePos.toImmutable());
+                                updatedPositions.add(mutablePos.immutable());
                             }
                         }
                     }
@@ -164,15 +162,13 @@ public class OreSim extends Module {
 
     @EventHandler
     private void onRender3D(Render3DEvent event) {
-        if (mc.player == null || mc.world == null || foundBlocks.isEmpty()) return;
+        if (mc.player == null || mc.level == null || foundBlocks.isEmpty()) return;
 
         for (BlockPos pos : foundBlocks) {
-            // Verify block wasn't mined since last scan
-            if (!blocks.get().contains(mc.world.getBlockState(pos).getBlock())) {
+            if (!blocks.get().contains(mc.level.getBlockState(pos).getBlock())) {
                 continue;
             }
 
-            // Render 3D ESP Box
             event.renderer.box(
                 pos,
                 sideColor.get(),
@@ -181,7 +177,6 @@ public class OreSim extends Module {
                 0
             );
 
-            // Render optional Tracer line
             if (tracers.get()) {
                 event.renderer.line(
                     RenderUtils.center.x,
