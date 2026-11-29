@@ -113,7 +113,7 @@ public class SeedCracker extends Module {
 
         for (int cx = center.x() - r; cx <= center.x() + r; cx++) {
             for (int cz = center.z() - r; cz <= center.z() + r; cz++) {
-                long key = ChunkPos.asLong(cx, cz);
+                long key = ((long) cx << 32) | (cz & 0xFFFFFFFFL);
                 if (!scannedChunks.add(key)) continue;
                 if (!mc.level.hasChunk(cx, cz)) continue;
 
@@ -138,7 +138,6 @@ public class SeedCracker extends Module {
                 for (int y = mc.level.getMinY() + 8; y < Math.min(mc.level.getMaxY(), 140); y += 2) {
                     pos.set(startX + x, y, startZ + z);
                     Block b = chunk.getBlockState(pos).getBlock();
-                    String desc = b.getDescriptionId();
 
                     if (detectTemples.get() && !foundTemple) {
                         if (b == Blocks.CHISELED_SANDSTONE && chunk.getBlockState(pos.below()).getBlock() == Blocks.ORANGE_TERRACOTTA) {
@@ -155,12 +154,12 @@ public class SeedCracker extends Module {
                         addObservation(new FeatureObservation("Ruined Portal", cx, cz, RUINED_PORTAL_SALT, 40, 15));
                     }
 
-                    if (detectGeodes.get() && !foundGeode && desc.endsWith("budding_amethyst")) {
+                    if (detectGeodes.get() && !foundGeode && b == Blocks.BUDDING_AMETHYST) {
                         foundGeode = true;
                         addObservation(new FeatureObservation("Amethyst Geode", cx, cz, 20000L, 24, 1));
                     }
 
-                    if (detectDungeons.get() && !foundDungeon && (desc.endsWith("spawner") || desc.endsWith("monster_spawner"))) {
+                    if (detectDungeons.get() && !foundDungeon && b == Blocks.SPAWNER) {
                         foundDungeon = true;
                         addObservation(new FeatureObservation("Monster Spawner", cx, cz, 20001L, 1, 0));
                     }
