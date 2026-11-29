@@ -20,6 +20,9 @@ repositories {
         name = "meteor-maven-snapshots"
         url = uri("https://maven.meteordev.org/snapshots")
     }
+    maven { url = "https://jitpack.io" }
+    maven { url = "https://maven.seedfinding.com/" }
+    maven { url = "https://maven.latticg.com/" }
 }
 
 dependencies {
@@ -29,6 +32,10 @@ dependencies {
 
     // Meteor
     implementation(libs.meteor.client)
+
+    compileOnly("com.github.19MisterX98.SeedcrackerX:seedcrackerx-api:master-SNAPSHOT") {
+        transitive = false
+    }
 }
 
 java {
