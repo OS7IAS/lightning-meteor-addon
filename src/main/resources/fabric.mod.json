@@ -3,10 +3,14 @@
   "id": "addon-template",
   "version": "${version}",
   "name": "Custom Utility Addon",
-  "description": "Custom Meteor Client utility addon with OreSim, AutoClutch, SeedCrackerX Manager, and Baritone Structure Locator.",
+  "description": "Custom Meteor Client utility addon with CreativeFlight, OreSim, AutoClutch, SeedCrackerX Manager, and Baritone Structure Locator.",
   "authors": [
     "OS7IAS"
   ],
+  "contact": {
+    "repo": "https://github.com/OS7IAS/lightning-meteor-addon"
+  },
+  "icon": "assets/template/icon.png",
   "environment": "client",
   "entrypoints": {
     "meteor": [
@@ -15,6 +19,12 @@
     "seedcrackerx": [
       "com.example.addon.SeedCrackerXBridge"
     ]
+  },
+  "mixins": [
+    "addon-template.mixins.json"
+  ],
+  "custom": {
+    "meteor-client:color": "225,25,25"
   },
   "depends": {
     "java": ">=21",
