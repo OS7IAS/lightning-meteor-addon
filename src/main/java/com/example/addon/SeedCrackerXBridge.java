@@ -26,3 +26,8 @@ public class SeedCrackerXBridge implements SeedCrackerAPI {
         ChatUtils.sendMsg(Component.literal("§a[SeedCrackerX -> Meteor] Cracked World Seed: §e" + seed + " §a(Synced to Structure Locator!)"));
     }
 }
+package kaptainwutax.seedcrackerX.api;
+
+public interface SeedCrackerAPI {
+    void pushWorldSeed(long seed);
+}
